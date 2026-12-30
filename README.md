@@ -77,7 +77,7 @@ npm run start
 
 ```bash
 npm run typecheck   # TypeScript
-npm test            # Vitest 3개 파일 14개 (날짜/주차·처방 규칙·캐시 폴백)
+npm test            # Vitest 4개 파일 15개 (날짜/주차·처방 규칙·캐시 폴백·한도 헤더)
 ```
 
 ### 환경변수
@@ -125,6 +125,7 @@ npm test            # Vitest 3개 파일 14개 (날짜/주차·처방 규칙·�
 
 - 콜드 진단 1건은 `overview`(1) + `models/runs/methodology/regions`(전역 캐시) + `category questions`(1) + `results`(1) + `history`(1) + `citations`(1) 수준이며, 같은 가게를 다시 열면 캐시로 0콜입니다.
 - 429/503/타임아웃이면 최대 7일 이내의 이전 정상 응답이 있을 때 그대로 보여 주고, 응답이 없을 때만 오류 화면을 보여 줍니다. 404/410/301은 별도 안내 화면으로 처리합니다.
+- `X-RateLimit-Remaining`·`X-Quota-Remaining`·`X-Quota-Month-Remaining` 헤더가 0이면 다음 호출을 시도하지 않고 `Retry-After`와 함께 429로 안내해 한도를 아낍니다. (일요일 한도 모드의 별도 예산 카운터는 두지 않습니다.)
 - 301(엔티티 병합)은 서버에서 새 id로 한 번 다시 읽고, API 경로에서는 409로 변환합니다.
 
 ### 보안·개인정보
@@ -169,7 +170,7 @@ npm test            # Vitest 3개 파일 14개 (날짜/주차·처방 규칙·�
 ## 검증 결과 (2026-12-30)
 
 - `npm run typecheck`: 통과
-- `npm test`: 3개 파일 14개 테스트 통과 (주차/시각 계산, 처방 규칙 3장, 캐시 stale 폴백)
+- `npm test`: 4개 파일 15개 테스트 통과 (주차/시각 계산, 처방 규칙 3장, 캐시 stale 폴백, 한도 헤더 사전 차단)
 - `npm run build`: 통과 (Next.js 16.5.3, App Router)
 - 프로덕션 서버 + Playwright 실동작:
   - 첫 화면 → "강남레옹치과" 검색 → 후보 선택 → 성적표 이동 성공

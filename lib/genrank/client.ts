@@ -41,6 +41,97 @@ export interface GenRankFetchResult<T> {
   data: T;
   status: number;
   staleAt: string | null;
+  limits: GenRankLimits;
+}
+
+export interface GenRankLimits {
+  rateLimitLimit: number | null;
+  rateLimitRemaining: number | null;
+  rateLimitReset: number | null;
+  quotaLimit: number | null;
+  quotaRemaining: number | null;
+  quotaMonthLimit: number | null;
+  quotaMonthRemaining: number | null;
+}
+
+let rateLimitedUntil = 0;
+let quotaExhaustedUntil = 0;
+
+function headerNumber(headers: Headers, name: string): number | null {
+  const raw = headers.get(name);
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function readLimits(headers: Headers): GenRankLimits {
+  return {
+    rateLimitLimit: headerNumber(headers, "x-ratelimit-limit"),
+    rateLimitRemaining: headerNumber(headers, "x-ratelimit-remaining"),
+    rateLimitReset: headerNumber(headers, "x-ratelimit-reset"),
+    quotaLimit: headerNumber(headers, "x-quota-limit"),
+    quotaRemaining: headerNumber(headers, "x-quota-remaining"),
+    quotaMonthLimit: headerNumber(headers, "x-quota-month-limit"),
+    quotaMonthRemaining: headerNumber(headers, "x-quota-month-remaining"),
+  };
+}
+
+function nextKstBoundary(unit: "day" | "month"): number {
+  const KST = 9 * 60 * 60 * 1000;
+  const nowKst = new Date(Date.now() + KST);
+  if (unit === "day") {
+    return Date.UTC(nowKst.getUTCFullYear(), nowKst.getUTCMonth(), nowKst.getUTCDate() + 1) - KST;
+  }
+  return Date.UTC(nowKst.getUTCFullYear(), nowKst.getUTCMonth() + 1, 1) - KST;
+}
+
+/**
+ * Uses X-RateLimit-* and X-Quota-* response headers to stop the next request
+ * early when a minute or daily/month quota is already spent, instead of
+ * wasting another call on a guaranteed 429.
+ */
+function rememberLimits(headers: Headers, responseCode?: string): void {
+  const limits = readLimits(headers);
+  const retryAfter = parseRetryAfter(headers.get("retry-after"));
+  const now = Date.now();
+
+  if (responseCode === "RATE_LIMITED" && retryAfter !== null) {
+    rateLimitedUntil = Math.max(rateLimitedUntil, now + retryAfter * 1000);
+  }
+  if (responseCode === "QUOTA_EXCEEDED" && retryAfter !== null) {
+    quotaExhaustedUntil = Math.max(quotaExhaustedUntil, now + retryAfter * 1000);
+  }
+
+  if (limits.rateLimitRemaining === 0) {
+    rateLimitedUntil = Math.max(rateLimitedUntil, (limits.rateLimitReset ?? 0) * 1000);
+  }
+  if (limits.quotaMonthRemaining === 0) {
+    quotaExhaustedUntil = Math.max(quotaExhaustedUntil, nextKstBoundary("month"));
+  } else if (limits.quotaRemaining === 0) {
+    quotaExhaustedUntil = Math.max(quotaExhaustedUntil, nextKstBoundary("day"));
+  }
+}
+
+function assertNotExhausted(): void {
+  const now = Date.now();
+  if (quotaExhaustedUntil > now) {
+    throw new GenRankError({
+      status: 429,
+      code: "QUOTA_EXCEEDED",
+      message: "오늘의 GenRank.com 요청 한도를 모두 사용했습니다.",
+      retryAfterSeconds: Math.ceil((quotaExhaustedUntil - now) / 1000),
+      transient: true,
+    });
+  }
+  if (rateLimitedUntil > now) {
+    throw new GenRankError({
+      status: 429,
+      code: "RATE_LIMITED",
+      message: "GenRank.com 요청 한도를 잠시 넘었습니다.",
+      retryAfterSeconds: Math.ceil((rateLimitedUntil - now) / 1000),
+      transient: true,
+    });
+  }
 }
 
 export function apiUrl(pathname: string, params?: Record<string, string | number | undefined | null>): string {
@@ -122,6 +213,11 @@ export async function genrankGet<T>(url: string): Promise<GenRankFetchResult<T>>
     });
   }
 
+  // Header-based guard: do not spend a call when the last response already
+  // said the minute/day/month quota is exhausted. Kept outside the fetch
+  // try/catch so it surfaces as 429 with Retry-After, not as a network error.
+  assertNotExhausted();
+
   let response: Response;
   try {
     response = await fetch(url, {
@@ -158,6 +254,11 @@ export async function genrankGet<T>(url: string): Promise<GenRankFetchResult<T>>
   }
 
   if (!response.ok) {
+    const bodyCode =
+      body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string"
+        ? (body as { code: string }).code
+        : undefined;
+    rememberLimits(response.headers, bodyCode);
     throw errorFor(response.status, body, response.headers);
   }
 
@@ -170,9 +271,11 @@ export async function genrankGet<T>(url: string): Promise<GenRankFetchResult<T>>
     });
   }
 
+  rememberLimits(response.headers);
   return {
     data: body as T,
     status: response.status,
     staleAt: response.headers.get("x-genrank-stale"),
+    limits: readLimits(response.headers),
   };
 }
