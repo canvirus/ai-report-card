@@ -1,0 +1,32 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# local env files — the API key stays only in .env.local
+.env
+.env*
+!.env.example
+
+# server response cache
+/.cache-genrank/
+.cache/
+*.tsbuildinfo
+next-env.d.ts
+
+# verification artifacts
+/test-results/
+/playwright-report/
+/screenshots/*.tmp
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
